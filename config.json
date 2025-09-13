@@ -1,0 +1,16 @@
+{
+  "img_height": 227,
+  "img_width": 227,
+  "batch_size": 32,
+  "epochs": 50,
+  "learning_rate": 0.001,
+  "threshold": 0.5,
+  "validation_split": 0.2,
+  "test_split": 0.1,
+  "train_dir": "dataset/train",
+  "validation_dir": "dataset/validation",
+  "test_dir": "dataset/test",
+  "model_save_path": "models",
+  "results_dir": "results",
+  "log_dir": "logs"
+}
