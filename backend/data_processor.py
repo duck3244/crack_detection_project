@@ -54,7 +54,7 @@ class DataProcessor:
             batch_size=batch_size,
             class_mode='binary',
             classes=['Negative', 'Positive'],
-            shuffle=True
+            shuffle=False
         )
         
         return train_generator, validation_generator

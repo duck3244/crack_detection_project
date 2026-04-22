@@ -66,8 +66,8 @@ def train_model_pipeline(config):
     try:
         setup_gpu()
         set_random_seed(config.get('random_seed', 42))
-    except:
-        print("GPU 설정을 건너뜁니다.")
+    except Exception as e:
+        print(f"GPU 설정을 건너뜁니다: {e}")
 
     # English font setting for matplotlib
     setup_matplotlib_fonts()
@@ -97,12 +97,11 @@ def train_model_pipeline(config):
         model = model_creator.create_cnn_model()
         print("Basic CNN model created")
 
-    # 모델 컴파일 (메트릭 문제 해결)
+    # 모델 컴파일 (accuracy + precision + recall 통합)
     import tensorflow as tf
-    model.compile(
-        optimizer=tf.keras.optimizers.Adam(learning_rate=config['learning_rate']),
-        loss='binary_crossentropy',
-        metrics=['accuracy']  # precision, recall 제거
+    model_creator.compile_model(
+        learning_rate=config['learning_rate'],
+        optimizer_type=config.get('optimizer', 'adam'),
     )
 
     # Model structure output
@@ -133,8 +132,8 @@ def train_model_pipeline(config):
             epochs=config['epochs'],
             batch_size=config['batch_size']
         )
-    except:
-        print("Training time estimation skipped.")
+    except Exception as e:
+        print(f"Training time estimation skipped: {e}")
 
     # 5. Model training
     print("Starting training...")
@@ -261,24 +260,24 @@ def main():
         try:
             file_config = load_config(args.config)
             default_config.update(file_config)
-        except:
-            print(f"Config file loading failed, using defaults")
+        except (OSError, ValueError) as e:
+            print(f"Config file loading failed, using defaults: {e}")
     else:
         # Create default config file
         try:
             save_config(default_config, args.config)
             print(f"Default config file created at {args.config}")
-        except:
-            print("Config file creation failed, using defaults")
+        except OSError as e:
+            print(f"Config file creation failed, using defaults: {e}")
 
     config = default_config
 
     # System information
     try:
         print_system_info()
-    except:
+    except Exception as e:
         print("=== System Info ===")
-        print("Python version and system info display skipped")
+        print(f"Python version and system info display skipped: {e}")
     print()
 
     if args.mode == 'train':
@@ -288,21 +287,21 @@ def main():
         # Create project structure
         try:
             create_project_structure()
-        except:
-            print("Project structure creation skipped")
+        except OSError as e:
+            print(f"Project structure creation skipped: {e}")
 
         # Check dataset
         if os.path.exists(config['train_dir']):
             try:
                 visualize_dataset_distribution(args.data_dir)
-            except:
-                print("Dataset visualization skipped")
+            except Exception as e:
+                print(f"Dataset visualization skipped: {e}")
         else:
             print("Dataset not found. Please check dataset path.")
             try:
                 download_sample_dataset()
-            except:
-                print("Download guide display failed")
+            except Exception as e:
+                print(f"Download guide display failed: {e}")
             return
 
         # Train model
@@ -399,14 +398,14 @@ def demo_mode(config):
 
                 try:
                     visualize_dataset_distribution(data_dir)
-                except:
-                    print("Dataset analysis failed.")
+                except Exception as e:
+                    print(f"Dataset analysis failed: {e}")
 
             elif choice == '4':
                 print("Exiting demo.")
                 try:
                     cleanup_temp_files()
-                except:
+                except OSError:
                     pass
                 break
 
@@ -417,7 +416,7 @@ def demo_mode(config):
             print("\nDemo interrupted.")
             try:
                 cleanup_temp_files()
-            except:
+            except OSError:
                 pass
             break
         except Exception as e:
@@ -431,11 +430,11 @@ if __name__ == "__main__":
         print("\nProgram interrupted.")
         try:
             cleanup_temp_files()
-        except:
+        except OSError:
             pass
     except Exception as e:
         print(f"Unexpected error occurred: {e}")
         try:
             cleanup_temp_files()
-        except:
+        except OSError:
             pass

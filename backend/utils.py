@@ -25,21 +25,6 @@ def setup_gpu():
         print("GPU를 찾을 수 없습니다. CPU를 사용합니다.")
 
 
-def setup_gpu():
-    """GPU 설정 최적화"""
-    gpus = tf.config.experimental.list_physical_devices('GPU')
-    if gpus:
-        try:
-            # GPU 메모리 증가 허용
-            for gpu in gpus:
-                tf.config.experimental.set_memory_growth(gpu, True)
-            print(f"GPU {len(gpus)}개를 사용할 수 있습니다.")
-        except RuntimeError as e:
-            print(f"GPU 설정 오류: {e}")
-    else:
-        print("GPU를 찾을 수 없습니다. CPU를 사용합니다.")
-
-
 def set_random_seed(seed=42):
     """재현 가능한 결과를 위한 시드 설정"""
     tf.random.set_seed(seed)
@@ -141,6 +126,7 @@ def visualize_dataset_distribution(dataset_dir):
 
     plt.tight_layout()
     plt.show()
+    plt.close(fig)
 
     # Statistics output
     total_images = sum(split_totals)
@@ -233,6 +219,7 @@ RGB 평균: ({np.mean(stats['mean_r']):.1f}, {np.mean(stats['mean_g']):.1f}, {np
 
     plt.tight_layout()
     plt.show()
+    plt.close(fig)
 
     return stats
 
@@ -244,10 +231,54 @@ def save_config(config, filepath):
     print(f"설정이 {filepath}에 저장되었습니다.")
 
 
+_REQUIRED_CONFIG_KEYS = {
+    'img_height': int,
+    'img_width': int,
+    'batch_size': int,
+    'epochs': int,
+    'learning_rate': (int, float),
+    'threshold': (int, float),
+}
+
+
+def validate_config(config):
+    """필수 설정 키와 기본 타입을 검증한다.
+
+    잘못된 설정으로 훈련이 시작된 뒤 몇 시간 뒤에 실패하는 것을 막기 위해
+    로드 시점에서 미리 검사한다.
+    """
+    if not isinstance(config, dict):
+        raise TypeError(f"config는 dict여야 합니다. 전달된 타입: {type(config).__name__}")
+
+    missing = [k for k in _REQUIRED_CONFIG_KEYS if k not in config]
+    if missing:
+        raise KeyError(f"필수 설정 키가 누락되었습니다: {missing}")
+
+    bad_types = []
+    for key, expected_type in _REQUIRED_CONFIG_KEYS.items():
+        if not isinstance(config[key], expected_type):
+            bad_types.append(f"{key}={config[key]!r} (기대 타입: {expected_type})")
+    if bad_types:
+        raise TypeError(f"설정 값의 타입이 잘못되었습니다: {bad_types}")
+
+    # 값의 범위 검사
+    if config['img_height'] <= 0 or config['img_width'] <= 0:
+        raise ValueError("img_height와 img_width는 양수여야 합니다.")
+    if config['batch_size'] <= 0:
+        raise ValueError("batch_size는 양수여야 합니다.")
+    if config['epochs'] <= 0:
+        raise ValueError("epochs는 양수여야 합니다.")
+    if not 0 < config['learning_rate'] < 1:
+        raise ValueError("learning_rate는 (0, 1) 범위여야 합니다.")
+    if not 0 <= config['threshold'] <= 1:
+        raise ValueError("threshold는 [0, 1] 범위여야 합니다.")
+
+
 def load_config(filepath):
-    """JSON 설정 파일 로드"""
+    """JSON 설정 파일 로드 및 검증"""
     with open(filepath, 'r', encoding='utf-8') as f:
         config = json.load(f)
+    validate_config(config)
     print(f"설정을 {filepath}에서 로드했습니다.")
     return config
 
@@ -291,7 +322,7 @@ def compare_models(model_results, model_names=None):
                 data[metric].append(0)
 
     # 시각화
-    fig, axes = plt.subplots(2, 3, figsize=(18, 12))
+    fig_cmp, axes = plt.subplots(2, 3, figsize=(18, 12))
     axes = axes.flatten()
 
     for i, metric in enumerate(metrics):
@@ -329,6 +360,7 @@ def compare_models(model_results, model_names=None):
 
     plt.tight_layout()
     plt.show()
+    plt.close(fig_cmp)
 
 
 def backup_model(model_path, backup_dir='model_backups'):

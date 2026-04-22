@@ -1,11 +1,13 @@
 # predictor.py
 # 예측 및 시각화
 
+from io import BytesIO
+
 import numpy as np
 import cv2
 import matplotlib.pyplot as plt
 import os
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 import tensorflow as tf
 
 
@@ -55,15 +57,116 @@ class CrackPredictor:
             'threshold_used': self.threshold
         }
 
-    def predict_batch_images(self, image_paths):
-        """여러 이미지 일괄 예측"""
+    def predict_batch_images(self, image_paths, batch_size=32):
+        """여러 이미지 일괄 예측 (실제 배치 추론)
+
+        전처리된 이미지를 스택으로 묶어 model.predict를 한 번에 호출하므로
+        하나씩 돌릴 때보다 GPU 활용도가 높다.
+        """
+        if self.model is None:
+            print("모델이 로드되지 않았습니다.")
+            return []
+
         results = []
 
-        for image_path in image_paths:
-            result = self.predict_single_image(image_path)
-            if result:
-                result['image_path'] = image_path
-                results.append(result)
+        # 실패하는 경로는 건너뛰고, 성공한 이미지만 배치에 포함
+        for start in range(0, len(image_paths), batch_size):
+            chunk_paths = image_paths[start:start + batch_size]
+            batch_images = []
+            batch_paths = []
+            for path in chunk_paths:
+                img = self.preprocess_image(path)
+                if img is None:
+                    continue
+                # preprocess_image는 (1, H, W, C)로 반환하므로 배치 축 제거 후 stack
+                batch_images.append(img[0])
+                batch_paths.append(path)
+
+            if not batch_images:
+                continue
+
+            batch_array = np.stack(batch_images, axis=0)
+            predictions = self.model.predict(batch_array, verbose=0).flatten()
+
+            for path, prob in zip(batch_paths, predictions):
+                prediction_label = "균열 있음" if prob > self.threshold else "균열 없음"
+                confidence = float(prob if prob > self.threshold else 1 - prob)
+                results.append({
+                    'prediction': prediction_label,
+                    'confidence': confidence,
+                    'raw_score': float(prob),
+                    'threshold_used': self.threshold,
+                    'image_path': path,
+                })
+
+        return results
+
+    def _preprocess_ndarray(self, rgb_array):
+        """numpy RGB 배열을 모델 입력 텐서(H, W, 3)로 정규화."""
+        resized = cv2.resize(rgb_array, (self.img_width, self.img_height))
+        return resized.astype('float32') / 255.0
+
+    def predict_bytes_batch(self, items, batch_size=32):
+        """업로드된 이미지 바이트를 in-memory로 배치 추론.
+
+        items: list[tuple[str, bytes]] — (filename, raw_bytes)
+        반환: list[dict] — 입력 순서를 보존하고, 실패 항목도 error로 표시.
+        """
+        results = [None] * len(items)
+
+        if self.model is None:
+            for i, (filename, _) in enumerate(items):
+                results[i] = {
+                    'index': i,
+                    'filename': filename,
+                    'status': 'error',
+                    'error': 'model_not_loaded',
+                }
+            return results
+
+        processed = []  # list[tuple[int, np.ndarray]]
+        for i, (filename, data) in enumerate(items):
+            try:
+                with Image.open(BytesIO(data)) as im:
+                    im.verify()
+                with Image.open(BytesIO(data)) as im:
+                    rgb = np.asarray(im.convert('RGB'))
+                tensor = self._preprocess_ndarray(rgb)
+                processed.append((i, tensor))
+            except UnidentifiedImageError:
+                results[i] = {
+                    'index': i,
+                    'filename': filename,
+                    'status': 'error',
+                    'error': 'unidentified_image',
+                }
+            except Exception as exc:
+                results[i] = {
+                    'index': i,
+                    'filename': filename,
+                    'status': 'error',
+                    'error': f'preprocess_failed:{type(exc).__name__}',
+                }
+
+        for start in range(0, len(processed), batch_size):
+            chunk = processed[start:start + batch_size]
+            batch_array = np.stack([tensor for _, tensor in chunk], axis=0)
+            probs = self.model.predict(batch_array, verbose=0).flatten()
+            for (idx, _), prob in zip(chunk, probs):
+                score = float(prob)
+                has_crack = score > self.threshold
+                results[idx] = {
+                    'index': idx,
+                    'filename': items[idx][0],
+                    'status': 'ok',
+                    'data': {
+                        'label': 'crack' if has_crack else 'no_crack',
+                        'has_crack': has_crack,
+                        'raw_score': score,
+                        'confidence': score if has_crack else 1.0 - score,
+                        'threshold_used': float(self.threshold),
+                    },
+                }
 
         return results
 
@@ -95,28 +198,28 @@ class CrackPredictor:
         return results
 
     def visualize_single_prediction(self, image_path, save_path=None):
-        """Single image prediction result visualization"""
+        """단일 이미지 예측 결과 시각화"""
         result = self.predict_single_image(image_path)
         if result is None:
             return
 
-        # Load original image
+        # 원본 이미지 로드
         img = plt.imread(image_path)
 
-        plt.figure(figsize=(12, 6))
+        fig = plt.figure(figsize=(12, 6))
 
-        # Original image
+        # 원본 이미지
         plt.subplot(1, 2, 1)
         plt.imshow(img)
-        plt.title('Original Image')
+        plt.title('원본 이미지')
         plt.axis('off')
 
-        # Prediction result
+        # 예측 결과
         plt.subplot(1, 2, 2)
         plt.imshow(img)
 
-        color = 'red' if result['prediction'] == 'With Crack' else 'green'
-        title_text = f"Prediction: {result['prediction']}\nConfidence: {result['confidence']:.2%}\nRaw Score: {result['raw_score']:.3f}"
+        color = 'red' if result['prediction'] == '균열 있음' else 'green'
+        title_text = f"예측: {result['prediction']}\n신뢰도: {result['confidence']:.2%}\n원점수: {result['raw_score']:.3f}"
 
         plt.title(title_text, color=color, fontsize=12, fontweight='bold')
         plt.axis('off')
@@ -125,9 +228,10 @@ class CrackPredictor:
 
         if save_path:
             plt.savefig(save_path, dpi=300, bbox_inches='tight')
-            print(f"Result saved to {save_path}")
+            print(f"결과가 {save_path}에 저장되었습니다.")
 
         plt.show()
+        plt.close(fig)
         return result
 
     def visualize_batch_predictions(self, image_paths, max_display=12):
@@ -143,7 +247,7 @@ class CrackPredictor:
         cols = 4
         rows = (n_images + cols - 1) // cols
 
-        plt.figure(figsize=(16, 4 * rows))
+        fig = plt.figure(figsize=(16, 4 * rows))
 
         for i, result in enumerate(results):
             plt.subplot(rows, cols, i + 1)
@@ -162,6 +266,7 @@ class CrackPredictor:
 
         plt.tight_layout()
         plt.show()
+        plt.close(fig)
 
         return results
 
@@ -262,7 +367,7 @@ class CrackPredictor:
                 f"{threshold:<8.1f} {result['crack_count']:<8d} {result['total_count']:<8d} {result['crack_percentage']:<8.1f}%")
 
         # 그래프로 시각화
-        plt.figure(figsize=(10, 6))
+        fig = plt.figure(figsize=(10, 6))
 
         crack_counts = [results_by_threshold[t]['crack_count'] for t in thresholds]
         crack_percentages = [results_by_threshold[t]['crack_percentage'] for t in thresholds]
@@ -283,6 +388,7 @@ class CrackPredictor:
 
         plt.tight_layout()
         plt.show()
+        plt.close(fig)
 
         # 원래 임계값 복원
         self.threshold = original_threshold
@@ -324,31 +430,32 @@ class CrackPredictor:
                 if frame_count % skip_frames == 0:
                     # 임시 파일로 저장 후 예측
                     temp_path = 'temp_frame.jpg'
-                    cv2.imwrite(temp_path, frame)
+                    try:
+                        cv2.imwrite(temp_path, frame)
 
-                    result = self.predict_single_image(temp_path)
+                        result = self.predict_single_image(temp_path)
 
-                    if result:
-                        # 결과를 프레임에 표시
-                        color = (0, 0, 255) if result['prediction'] == '균열 있음' else (0, 255, 0)
-                        text = f"{result['prediction']} ({result['confidence']:.1%})"
+                        if result:
+                            # 결과를 프레임에 표시
+                            color = (0, 0, 255) if result['prediction'] == '균열 있음' else (0, 255, 0)
+                            text = f"{result['prediction']} ({result['confidence']:.1%})"
 
-                        cv2.putText(frame, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                                    1, color, 2)
+                            cv2.putText(frame, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                                        1, color, 2)
 
-                        if result['prediction'] == '균열 있음':
-                            crack_detections += 1
+                            if result['prediction'] == '균열 있음':
+                                crack_detections += 1
 
-                        frame_results.append({
-                            'frame': frame_count,
-                            'time': frame_count / fps,
-                            'prediction': result['prediction'],
-                            'confidence': result['confidence']
-                        })
-
-                    # 임시 파일 삭제
-                    if os.path.exists(temp_path):
-                        os.remove(temp_path)
+                            frame_results.append({
+                                'frame': frame_count,
+                                'time': frame_count / fps,
+                                'prediction': result['prediction'],
+                                'confidence': result['confidence']
+                            })
+                    finally:
+                        # 예외 발생 시에도 임시 파일을 반드시 정리
+                        if os.path.exists(temp_path):
+                            os.remove(temp_path)
 
                 if output_path:
                     out.write(frame)
@@ -393,28 +500,29 @@ class CrackPredictor:
                 if frame_count % 5 == 0:
                     # 임시 파일로 저장 후 예측
                     temp_path = 'temp_webcam_frame.jpg'
-                    cv2.imwrite(temp_path, frame)
+                    try:
+                        cv2.imwrite(temp_path, frame)
 
-                    result = self.predict_single_image(temp_path)
+                        result = self.predict_single_image(temp_path)
 
-                    if result:
-                        # 결과를 프레임에 표시
-                        color = (0, 0, 255) if result['prediction'] == '균열 있음' else (0, 255, 0)
-                        text = f"{result['prediction']} ({result['confidence']:.1%})"
+                        if result:
+                            # 결과를 프레임에 표시
+                            color = (0, 0, 255) if result['prediction'] == '균열 있음' else (0, 255, 0)
+                            text = f"{result['prediction']} ({result['confidence']:.1%})"
 
-                        cv2.putText(frame, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                                    1, color, 2, cv2.LINE_AA)
+                            cv2.putText(frame, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                                        1, color, 2, cv2.LINE_AA)
 
-                        # 신뢰도 바 표시
-                        bar_width = int(300 * result['confidence'])
-                        cv2.rectangle(frame, (10, 50), (310, 70), (255, 255, 255), -1)
-                        cv2.rectangle(frame, (10, 50), (10 + bar_width, 70), color, -1)
-                        cv2.putText(frame, f"Confidence: {result['confidence']:.1%}",
-                                    (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
-
-                    # 임시 파일 삭제
-                    if os.path.exists(temp_path):
-                        os.remove(temp_path)
+                            # 신뢰도 바 표시
+                            bar_width = int(300 * result['confidence'])
+                            cv2.rectangle(frame, (10, 50), (310, 70), (255, 255, 255), -1)
+                            cv2.rectangle(frame, (10, 50), (10 + bar_width, 70), color, -1)
+                            cv2.putText(frame, f"Confidence: {result['confidence']:.1%}",
+                                        (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+                    finally:
+                        # 예외 발생 시에도 임시 파일을 반드시 정리
+                        if os.path.exists(temp_path):
+                            os.remove(temp_path)
 
                 cv2.imshow('Real-time Crack Detection', frame)
 

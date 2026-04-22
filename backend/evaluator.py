@@ -15,14 +15,14 @@ class ModelEvaluator:
     def __init__(self, model):
         self.model = model
 
-    def evaluate_model(self, test_generator, plot_results=True):
+    def evaluate_model(self, test_generator, plot_results=True, threshold=0.5):
         """모델 종합 평가"""
-        print("모델 평가를 시작합니다...")
+        print(f"모델 평가를 시작합니다... (threshold={threshold})")
 
         # 예측 수행
         predictions = self.model.predict(test_generator)
         y_pred_prob = predictions.flatten()
-        y_pred = (y_pred_prob > 0.5).astype(int)
+        y_pred = (y_pred_prob > threshold).astype(int)
         y_true = test_generator.classes
 
         # 기본 메트릭 계산
@@ -122,6 +122,7 @@ class ModelEvaluator:
 
         plt.tight_layout()
         plt.show()
+        plt.close(fig)
 
     def plot_training_history(self, history):
         """훈련 과정 시각화"""
@@ -173,13 +174,20 @@ class ModelEvaluator:
 
         plt.tight_layout()
         plt.show()
+        plt.close(fig)
 
-    def analyze_misclassified_samples(self, test_generator, num_samples=10):
-        """오분류 샘플 분석"""
+    def analyze_misclassified_samples(self, test_generator, num_samples=10, threshold=0.5):
+        """오분류 샘플 분석
+
+        호출 전후로 test_generator를 reset하여 외부 호출자의 이터레이션 상태에
+        영향을 주지 않는다. 이전 구현은 배치 인덱스를 누적 이동시켜 잘못된 샘플을
+        가져오는 버그가 있었다.
+        """
         # 예측 수행
+        test_generator.reset()
         predictions = self.model.predict(test_generator)
         y_pred_prob = predictions.flatten()
-        y_pred = (y_pred_prob > 0.5).astype(int)
+        y_pred = (y_pred_prob > threshold).astype(int)
         y_true = test_generator.classes
 
         # 오분류된 인덱스 찾기
@@ -196,26 +204,29 @@ class ModelEvaluator:
                                       min(num_samples, len(misclassified_idx)),
                                       replace=False)
 
-        # 이미지와 함께 시각화
+        # 선택된 샘플이 포함된 배치들만 한 번씩 순회하여 수집
+        needed_batches = {idx // test_generator.batch_size for idx in sample_idx}
+        max_batch = max(needed_batches)
+
+        test_generator.reset()
+        collected = {}  # idx -> image array
+        for batch_i in range(max_batch + 1):
+            batch_x, _ = next(test_generator)
+            if batch_i not in needed_batches:
+                continue
+            for idx in sample_idx:
+                if idx // test_generator.batch_size == batch_i:
+                    collected[int(idx)] = batch_x[idx % test_generator.batch_size]
+
+        # 시각화
         fig, axes = plt.subplots(2, 5, figsize=(20, 8))
         axes = axes.flatten()
 
-        # 테스트 제너레이터 리셋
-        test_generator.reset()
-
         for i, idx in enumerate(sample_idx):
-            if i >= 10:  # 최대 10개만 표시
+            if i >= 10:
                 break
 
-            # 해당 인덱스의 이미지 가져오기
-            batch_idx = idx // test_generator.batch_size
-            sample_idx_in_batch = idx % test_generator.batch_size
-
-            # 배치 이동
-            for _ in range(batch_idx + 1):
-                batch_x, batch_y = next(test_generator)
-
-            img = batch_x[sample_idx_in_batch]
+            img = collected[int(idx)]
             true_label = "균열 있음" if y_true[idx] == 1 else "균열 없음"
             pred_label = "균열 있음" if y_pred[idx] == 1 else "균열 없음"
             confidence = y_pred_prob[idx]
@@ -224,12 +235,12 @@ class ModelEvaluator:
             axes[i].set_title(f"실제: {true_label}\n예측: {pred_label}\n신뢰도: {confidence:.3f}")
             axes[i].axis('off')
 
-        # 빈 subplot 숨기기
         for i in range(len(sample_idx), 10):
             axes[i].axis('off')
 
         plt.tight_layout()
         plt.show()
+        plt.close(fig)
 
         test_generator.reset()
 
@@ -264,7 +275,7 @@ class ModelEvaluator:
 
         # 결과 시각화
         metrics = ['accuracy', 'precision', 'recall', 'f1_score']
-        plt.figure(figsize=(12, 8))
+        fig = plt.figure(figsize=(12, 8))
 
         for metric in metrics:
             values = [r[metric] for r in results]
@@ -276,6 +287,7 @@ class ModelEvaluator:
         plt.legend()
         plt.grid(True)
         plt.show()
+        plt.close(fig)
 
         # 최적 threshold 찾기
         f1_scores = [r['f1_score'] for r in results]
@@ -358,6 +370,7 @@ class ModelEvaluator:
 
             plt.tight_layout()
             plt.show()
+            plt.close(fig)
 
             return heatmap
 

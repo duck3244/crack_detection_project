@@ -157,7 +157,11 @@ class CrackDetectionModel:
         self.model.compile(
             optimizer=optimizer,
             loss='binary_crossentropy',
-            metrics=['accuracy', 'precision', 'recall']
+            metrics=[
+                'accuracy',
+                keras.metrics.Precision(name='precision'),
+                keras.metrics.Recall(name='recall'),
+            ]
         )
     
     def get_model_summary(self):

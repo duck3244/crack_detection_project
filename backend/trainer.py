@@ -1,6 +1,7 @@
 # trainer.py
 # 모델 훈련 및 콜백 관리
 
+import copy
 import tensorflow as tf
 from tensorflow import keras
 import os
@@ -13,9 +14,14 @@ class ModelTrainer:
         self.callbacks = []
         
     def setup_callbacks(self, model_save_path='models', log_dir='logs',
-                       early_stopping=True, reduce_lr=True, 
-                       model_checkpoint=True, tensorboard=True):
-        """콜백 설정"""
+                       early_stopping=True, reduce_lr=True,
+                       model_checkpoint=True, tensorboard=True,
+                       lr_scheduler=False):
+        """콜백 설정
+
+        reduce_lr과 lr_scheduler를 동시에 켜면 서로 학습률을 덮어쓰며 간섭하므로
+        lr_scheduler는 기본적으로 꺼져 있다. 필요 시 둘 중 하나만 사용하자.
+        """
         callbacks = []
         
         # Early Stopping
@@ -70,16 +76,17 @@ class ModelTrainer:
             )
             callbacks.append(tensorboard_cb)
         
-        # Custom Learning Rate Scheduler
-        def scheduler(epoch, lr):
-            if epoch < 10:
-                return lr
-            else:
-                return lr * tf.math.exp(-0.1)
-        
-        lr_scheduler = keras.callbacks.LearningRateScheduler(scheduler, verbose=1)
-        callbacks.append(lr_scheduler)
-        
+        # Custom Learning Rate Scheduler (opt-in, reduce_lr과 충돌 가능)
+        if lr_scheduler:
+            def scheduler(epoch, lr):
+                if epoch < 10:
+                    return lr
+                else:
+                    return lr * tf.math.exp(-0.1)
+
+            lr_scheduler_cb = keras.callbacks.LearningRateScheduler(scheduler, verbose=1)
+            callbacks.append(lr_scheduler_cb)
+
         self.callbacks = callbacks
         return callbacks
     
@@ -93,17 +100,20 @@ class ModelTrainer:
         # 클래스 불균형 처리를 위한 가중치 계산
         if class_weight is None:
             # 자동으로 클래스 가중치 계산
-            total_samples = train_generator.samples
+            image_extensions = ('.png', '.jpg', '.jpeg', '.bmp', '.tiff')
             class_counts = {}
-            
+
             for class_name, class_idx in train_generator.class_indices.items():
                 class_path = os.path.join(train_generator.directory, class_name)
-                class_counts[class_idx] = len(os.listdir(class_path))
-            
+                class_counts[class_idx] = sum(
+                    1 for f in os.listdir(class_path)
+                    if f.lower().endswith(image_extensions)
+                )
+
             max_count = max(class_counts.values())
-            class_weight = {class_idx: max_count / count 
+            class_weight = {class_idx: max_count / count
                           for class_idx, count in class_counts.items()}
-            
+
             print(f"계산된 클래스 가중치: {class_weight}")
         
         print("모델 훈련을 시작합니다...")
@@ -145,7 +155,11 @@ class ModelTrainer:
                 self.model.compile(
                     optimizer=keras.optimizers.Adam(learning_rate=0.001),
                     loss='binary_crossentropy',
-                    metrics=['accuracy', 'precision', 'recall']
+                    metrics=[
+                        'accuracy',
+                        keras.metrics.Precision(name='precision'),
+                        keras.metrics.Recall(name='recall'),
+                    ]
                 )
         
         # 초기 훈련
@@ -166,7 +180,11 @@ class ModelTrainer:
             self.model.compile(
                 optimizer=keras.optimizers.Adam(learning_rate=0.0001),
                 loss='binary_crossentropy',
-                metrics=['accuracy', 'precision', 'recall']
+                metrics=[
+                    'accuracy',
+                    keras.metrics.Precision(name='precision'),
+                    keras.metrics.Recall(name='recall'),
+                ]
             )
         
         # Fine-tuning 훈련
@@ -178,18 +196,17 @@ class ModelTrainer:
             verbose=1
         )
         
-        # 히스토리 합치기
-        combined_history = {}
-        for key in history1.history.keys():
-            combined_history[key] = history1.history[key] + history2.history[key]
-        
-        # 더미 히스토리 객체 생성
-        class CombinedHistory:
-            def __init__(self, history_dict):
-                self.history = history_dict
-        
-        self.history = CombinedHistory(combined_history)
-        
+        # 히스토리 합치기: history1을 deepcopy해서 history2를 append
+        # history1 객체 자체(History callback)는 보존하고 .history dict만 병합
+        combined = copy.deepcopy(history1)
+        for key, values in history2.history.items():
+            if key in combined.history:
+                combined.history[key].extend(values)
+            else:
+                combined.history[key] = list(values)
+
+        self.history = combined
+
         print("Fine-tuning이 완료되었습니다!")
         return self.history
     

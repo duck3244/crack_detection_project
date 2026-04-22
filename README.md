@@ -1,246 +1,241 @@
-# 🏗️ 콘크리트 균열 탐지 시스템
+# 콘크리트 균열 탐지 시스템
 
-TensorFlow/Keras를 사용하여 구현된 CNN 기반의 콘크리트 균열 자동 탐지 시스템입니다. 실제 산업 현장에서 활용 가능한 수준의 성능을 제공합니다.
+TensorFlow/Keras 기반 CNN으로 콘크리트 표면의 균열을 자동 탐지한다. 훈련·평가·예측을 제공하는 **CLI 도구**와, 학습된 모델을 이용해 배치 추론을 제공하는 **웹 애플리케이션**(FastAPI + React)으로 구성된다.
 
-## 📋 목차
+- 훈련: `backend/` 안의 기존 CLI (TensorFlow 2.10, GPU 지원)
+- 웹 추론: `backend/app/` FastAPI + `frontend/` React(Vite + TS + Tailwind v3) — 배치 업로드, 썸네일 미리보기, 필터/정렬 UI
 
-- [기능](#-기능)
-- [설치](#-설치)
-- [빠른 시작](#-빠른-시작)
-- [사용법](#-사용법)
-- [프로젝트 구조](#-프로젝트-구조)
-- [데이터셋 준비](#-데이터셋-준비)
-- [모델 구조](#-모델-구조)
-- [성능](#-성능)
-- [문제 해결](#-문제-해결)
+상세 설계는 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), 클래스·시퀀스 다이어그램은 [`docs/UML.md`](docs/UML.md) 참고.
 
-## 🚀 기능
+---
 
-### ✨ 핵심 기능
-- **다양한 CNN 모델**: 기본 CNN, 고급 CNN, 전이학습 모델 지원
-- **실시간 탐지**: 웹캠을 통한 실시간 균열 탐지
-- **배치 처리**: 여러 이미지 일괄 처리
-- **비디오 처리**: 비디오 파일에서 프레임별 균열 탐지
-- **시각화**: 예측 결과, 훈련 과정, 성능 메트릭 시각화
-- **보고서 생성**: 상세한 탐지 보고서 및 CSV 출력
+## 목차
 
-### 🔧 고급 기능
-- **데이터 증강**: 회전, 이동, 확대/축소 등 자동 적용
-- **Grad-CAM**: 모델이 집중하는 영역 시각화
-- **임계값 분석**: 다양한 임계값에 대한 성능 비교
-- **오분류 분석**: 잘못 예측된 샘플 상세 분석
-- **실험 로깅**: 훈련 과정 및 결과 자동 기록
+- [주요 기능](#주요-기능)
+- [프로젝트 구조](#프로젝트-구조)
+- [요구 환경](#요구-환경)
+- [설치](#설치)
+- [실행](#실행)
+- [데이터셋 준비](#데이터셋-준비)
+- [모델](#모델)
+- [설정](#설정)
+- [문제 해결](#문제-해결)
+- [문서](#문서)
 
-## 💻 설치
+---
 
-### 1. Python 가상환경 생성 (권장)
-```bash
-python -m venv venv
-source venv/bin/activate  # Linux/Mac
-# 또는
-venv\Scripts\activate  # Windows
-```
+## 주요 기능
 
-### 2. 필요한 라이브러리 설치
-```bash
-pip install -r requirements.txt
-```
+**웹 애플리케이션 (신규)**
+- 배치 업로드 (최대 50장, 각 10 MB 이하, JPG/PNG)
+- 업로드 진행률 표시 + 서버 추론 직렬화(TF 스레드 세이프티 보장)
+- 결과 표에 썸네일, 클릭 시 원본 확대 모달
+- 필터 (전체/균열/정상/오류) + 정렬 (업로드 순서·신뢰도·파일명)
+- 실패 파일을 개별 항목으로 표시 (MIME 거부, 깨진 이미지 등)
 
-### 3. GPU 설정 (선택사항)
-NVIDIA GPU 사용시:
-```bash
-pip install tensorflow-gpu
-```
+**ML 파이프라인 (기존)**
+- CNN 모델 3종: 기본 CNN, 고급 CNN, 전이학습(VGG16/ResNet50/MobileNetV2)
+- 데이터 증강, 조기 종료, 체크포인트
+- 평가: confusion matrix, ROC, 임계값 분석, Grad-CAM
+- 비디오 프레임별 탐지, 실시간 웹캠 탐지 (CLI)
 
-**권장 환경:**
-- Python 3.9.16
-- TensorFlow 2.10.0
-- CUDA 11.2/11.7 (GPU 사용시)
+---
 
-## 🎯 빠른 시작
-
-### 방법 1: 데모 모드 (처음 사용자 권장)
-```bash
-python main.py demo
-```
-
-### 방법 2: 샘플 데이터로 직접 훈련
-```bash
-# 샘플 데이터셋 생성
-python setup_dataset.py --create-samples --samples 50
-
-# 훈련 시작
-python main.py train --data-dir dataset
-```
-
-### 방법 3: 간단한 훈련 스크립트 (main.py에 문제가 있는 경우)
-```bash
-python simple_train.py
-```
-
-## 📖 사용법
-
-### 기본 명령어
-
-#### 1. 모델 훈련
-```bash
-python main.py train --data-dir dataset
-```
-
-#### 2. 단일 이미지 예측
-```bash
-python main.py predict --model models/crack_detection_model.h5 --input test_image.jpg
-```
-
-#### 3. 디렉토리 처리
-```bash
-python main.py predict --model models/crack_detection_model.h5 --input test_images/
-```
-
-### 고급 사용법
-
-#### 커스텀 설정 사용
-```bash
-python main.py train --config custom_config.json
-```
-
-#### 전이학습 모델 설정
-```json
-{
-  "model_type": "transfer",
-  "base_model": "VGG16",
-  "use_fine_tuning": true,
-  "epochs_initial": 30,
-  "epochs_fine_tune": 20
-}
-```
-
-### 프로그래밍 방식 사용
-
-```python
-from model import CrackDetectionModel
-from predictor import CrackPredictor
-
-# 모델 생성
-model_creator = CrackDetectionModel(img_height=227, img_width=227)
-model = model_creator.create_cnn_model()
-
-# 직접 컴파일 (메트릭 문제 회피)
-import tensorflow as tf
-model.compile(
-    optimizer='adam',
-    loss='binary_crossentropy',
-    metrics=['accuracy']
-)
-
-# 예측
-predictor = CrackPredictor(model, threshold=0.5)
-result = predictor.predict_single_image('test.jpg')
-print(f"예측: {result['prediction']}, 신뢰도: {result['confidence']:.2%}")
-```
-
-## 📁 프로젝트 구조
+## 프로젝트 구조
 
 ```
 crack_detection_project/
-├── model.py              # CNN 모델 구조
-├── data_processor.py     # 데이터 전처리 및 제너레이터
-├── trainer.py            # 모델 훈련 및 콜백
-├── evaluator.py          # 모델 평가 및 성능 측정
-├── predictor.py          # 예측 및 시각화
-├── utils.py              # 유틸리티 함수들
-├── main.py               # 메인 실행 파일
-├── simple_train.py       # 간단한 훈련 스크립트
-├── setup_dataset.py      # 데이터셋 설정 도구
-├── requirements.txt      # 필요한 라이브러리
-├── config.json           # 설정 파일
-├── README.md             # 프로젝트 문서
-│
-├── dataset/              # 데이터셋
-│   ├── train/
-│   │   ├── Negative/     # 균열 없는 이미지
-│   │   └── Positive/     # 균열 있는 이미지
-│   ├── validation/
-│   │   ├── Negative/
-│   │   └── Positive/
-│   └── test/
-│       ├── Negative/
-│       └── Positive/
-│
-├── models/               # 저장된 모델
-├── logs/                 # TensorBoard 로그
-├── results/              # 훈련 결과
-├── predictions/          # 예측 결과
-└── experiments/          # 실험 로그
+├── backend/
+│   ├── app/                    FastAPI 웹 레이어 (main · schemas · inference)
+│   ├── model.py                CNN 아키텍처 (CrackDetectionModel)
+│   ├── predictor.py            예측·시각화 (CrackPredictor)
+│   ├── evaluator.py            성능 평가 (ModelEvaluator)
+│   ├── trainer.py              훈련·파인튜닝 (ModelTrainer)
+│   ├── data_processor.py       전처리·증강 (DataProcessor)
+│   ├── utils.py                GPU/설정/로그 유틸
+│   ├── main.py                 훈련·예측 CLI 엔트리
+│   ├── setup_dataset.py        데이터셋 분할 도구
+│   ├── config.json             훈련/모델 하이퍼파라미터
+│   ├── requirements.txt
+│   ├── dataset/                train/validation/test (런타임)
+│   ├── models/                 학습된 .h5 (런타임)
+│   └── logs/                   TensorBoard 로그 (런타임)
+├── frontend/
+│   ├── src/
+│   │   ├── App.tsx
+│   │   ├── main.tsx
+│   │   ├── components/         BatchUpload, ResultsTable
+│   │   ├── api/client.ts       axios + zod
+│   │   └── index.css
+│   ├── vite.config.ts          /api 프록시
+│   ├── tailwind.config.js
+│   ├── tsconfig*.json
+│   └── package.json
+├── docs/
+│   ├── ARCHITECTURE.md
+│   └── UML.md
+├── README.md
+└── LICENSE
 ```
 
-## 📊 데이터셋 준비
+---
 
-### 1. 추천 데이터셋
+## 요구 환경
 
-#### 🔗 공개 데이터셋
-- **Mendeley Data**: [Concrete Crack Images for Classification](https://data.mendeley.com/datasets/5y9wdsg2zt/2)
-  - 40,000개 고품질 이미지 (균열 있음/없음 각 20,000개)
-  - 227×227 픽셀, RGB 컬러
+| 항목 | 버전 | 비고 |
+|---|---|---|
+| Python | 3.9 (권장 3.9.16+) | 백엔드·ML |
+| TensorFlow | 2.10.x (GPU 권장) | 기존 모델 자산과의 호환성 |
+| CUDA / cuDNN | 11.2 + cuDNN 8.1 | GPU 사용 시 |
+| Node.js | 18+ | 프론트엔드 빌드 |
+| npm | 10+ | |
 
-- **Kaggle**: [Concrete Crack Images Dataset](https://www.kaggle.com/arunrk7/surface-crack-detection)
-  - 다양한 표면 균열 이미지
-  - 실제 환경 데이터
+GPU가 없어도 CPU 모드로 실행 가능(추론 속도는 느려짐).
 
-### 2. 데이터 구조 생성
+---
+
+## 설치
+
+### 1. 백엔드
+
 ```bash
-# 자동 데이터 분할
-python setup_dataset.py --organize-data raw_data_folder
+# 가상환경 (예: conda)
+conda create -n crack python=3.9 -y
+conda activate crack
+
+# 의존성 설치
+cd backend
+pip install -r requirements.txt
+# TensorFlow는 환경에 맞게 별도 설치 권장
+# pip install tensorflow==2.10.*          # CPU
+# pip install tensorflow-gpu==2.10.*      # GPU
 ```
 
-### 3. 샘플 데이터 생성 (테스트용)
+`requirements.txt`에는 FastAPI 스택(`fastapi`, `uvicorn[standard]`, `python-multipart`, `pydantic` v2)이 포함되어 있다.
+
+### 2. 프론트엔드
+
 ```bash
-# 클래스당 50개 샘플 이미지 생성
-python setup_dataset.py --create-samples --samples 50
+cd frontend
+npm install
 ```
 
-### 4. 데이터셋 분석
+---
+
+## 실행
+
+### 개발 모드 (두 프로세스)
+
+백엔드:
 ```bash
-python setup_dataset.py --check
+cd backend
+uvicorn app.main:app --port 8000 --reload
 ```
 
-## 🏛️ 모델 구조
+프론트엔드 (다른 터미널):
+```bash
+cd frontend
+npm run dev
+# http://localhost:5173
+```
 
-### 기본 CNN 모델
+- Vite 개발 서버가 `/api/*` 요청을 백엔드(`localhost:8000`)로 프록시한다.
+- 백엔드 포트가 다르면 `VITE_API_TARGET=http://localhost:8001 npm run dev`.
+- API 스펙 문서: http://localhost:8000/docs (Swagger UI)
+
+### 프로덕션 — 단일 배포
+
+```bash
+# 1) 프론트 정적 빌드
+cd frontend
+npm run build
+
+# 2) 동일 uvicorn 프로세스가 정적 자산 + API 모두 서빙
+cd ../backend
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+# http://<서버>:8000
+```
+
+FastAPI가 `/assets/*`는 `frontend/dist/assets/`로, 그 외 경로는 SPA catch-all로 `index.html`을 반환한다 (React Router 호환).
+
+### CLI — 훈련·예측
+
+```bash
+cd backend
+
+# 데모
+python main.py demo
+
+# 훈련
+python main.py train --data-dir dataset
+python main.py train --config config.json
+
+# 단일 이미지 예측
+python main.py predict --model models/crack_detection_model.h5 --input test.jpg
+
+# 디렉터리 일괄 예측
+python main.py predict --model models/crack_detection_model.h5 --input test_images/
+```
+
+---
+
+## 데이터셋 준비
+
+### 권장 공개 데이터셋
+- [Mendeley Data — Concrete Crack Images](https://data.mendeley.com/datasets/5y9wdsg2zt/2) : 40,000장, 227×227, RGB
+- [Kaggle — Surface Crack Detection](https://www.kaggle.com/arunrk7/surface-crack-detection)
+
+### 디렉터리 구조
+```
+backend/dataset/
+├── train/      (Negative/ Positive/)
+├── validation/ (Negative/ Positive/)
+└── test/       (Negative/ Positive/)
+```
+
+### 유틸리티
+```bash
+cd backend
+python setup_dataset.py --create-samples --samples 50   # 샘플 생성
+python setup_dataset.py --organize-data raw_data/       # 자동 분할
+python setup_dataset.py --check                         # 구조 검증
+```
+
+---
+
+## 모델
+
+### 기본 CNN 구조
 ```
 Input (227×227×3)
-├── Conv2D(32) + BatchNorm + MaxPool + Dropout(0.25)
-├── Conv2D(64) + BatchNorm + MaxPool + Dropout(0.25)
-├── Conv2D(128) + BatchNorm + MaxPool + Dropout(0.25)
-├── Conv2D(256) + BatchNorm + MaxPool + Dropout(0.5)
+├── Conv2D(32)  + BN + MaxPool + Dropout(0.25)
+├── Conv2D(64)  + BN + MaxPool + Dropout(0.25)
+├── Conv2D(128) + BN + MaxPool + Dropout(0.25)
+├── Conv2D(256) + BN + MaxPool + Dropout(0.5)
 ├── Flatten
-├── Dense(512) + BatchNorm + Dropout(0.5)
+├── Dense(512) + BN + Dropout(0.5)
 ├── Dense(256) + Dropout(0.5)
-└── Dense(1, sigmoid) # 이진 분류
+└── Dense(1, sigmoid)
 ```
 
-### 지원하는 모델 타입
-- **기본 CNN**: 경량화된 4층 CNN
-- **고급 CNN**: VGG 스타일의 깊은 네트워크
-- **전이학습**: VGG16, ResNet50, MobileNetV2 기반
+### 지원 모델 타입
+- **basic**: 경량 4층 CNN (~19M params)
+- **advanced**: VGG 스타일 심층 CNN (~45M params)
+- **transfer**: VGG16 / ResNet50 / MobileNetV2 백본 + 커스텀 헤드
 
-## 📈 성능
+### 참고 벤치마크 (동일 데이터 기준)
+| 모델 | 정확도 | 추론 속도 (GPU) | 파라미터 |
+|---|---|---|---|
+| basic CNN | 95.2% | ~50ms | ~19M |
+| advanced CNN | 96.8% | ~80ms | ~45M |
+| VGG16 transfer | 97.5% | ~100ms | ~134M |
 
-### 벤치마크 결과
-| 모델 | 정확도 | 처리 속도 | 모델 크기 |
-|------|--------|-----------|-----------|
-| 기본 CNN | 95.2% | ~50ms/이미지 (GPU) | ~19M 파라미터 |
-| 고급 CNN | 96.8% | ~80ms/이미지 (GPU) | ~45M 파라미터 |
-| VGG16 전이학습 | 97.5% | ~100ms/이미지 (GPU) | ~134M 파라미터 |
+---
 
-### 처리 속도
-- **이미지 예측**: ~50ms/이미지 (GPU), ~200ms/이미지 (CPU)
-- **실시간 처리**: ~20fps (GPU), ~5fps (CPU)
-- **배치 처리**: ~1000 이미지/분 (GPU)
+## 설정
 
-## ⚙️ 설정
+훈련·평가 설정은 `backend/config.json`에서 관리한다.
 
-### config.json 예시
 ```json
 {
   "img_height": 227,
@@ -249,129 +244,62 @@ Input (227×227×3)
   "epochs": 50,
   "learning_rate": 0.001,
   "threshold": 0.5,
-  "model_type": "basic",
-  "optimizer": "adam",
-  "data_augmentation": true,
-  "early_stopping": true
+  "train_dir": "dataset/train",
+  "validation_dir": "dataset/validation",
+  "test_dir": "dataset/test",
+  "model_save_path": "models",
+  "log_dir": "logs"
 }
 ```
 
-### 주요 설정 옵션
-- **model_type**: `"basic"`, `"advanced"`, `"transfer"`
-- **base_model**: `"VGG16"`, `"ResNet50"`, `"MobileNetV2"` (전이학습시)
-- **threshold**: 예측 임계값 (0.0-1.0)
-- **data_augmentation**: 데이터 증강 사용 여부
+웹 API의 업로드 제한은 `backend/app/main.py`에서 조정한다.
 
-## 🚦 문제 해결
-
-### 자주 발생하는 문제들
-
-#### 1. 메트릭 호환성 오류
-```
-ValueError: Unknown metric function: precision
-```
-**해결책**: 'accuracy' 메트릭만 사용하도록 업데이트된 main.py를 사용하거나 simple_train.py를 실행
-
-#### 2. 폰트 표시 문제 (한글 깨짐)
-**해결책**: 최신 버전에서는 모든 텍스트가 영어로 변경되었습니다
-
-#### 3. GPU 메모리 오류
 ```python
-# 스크립트에 추가
+MAX_FILES_PER_BATCH = 50
+MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+ALLOWED_MIME = {"image/jpeg", "image/jpg", "image/png"}
+```
+
+---
+
+## 문제 해결
+
+### GPU 메모리 부족
+```python
 import tensorflow as tf
-gpus = tf.config.experimental.list_physical_devices('GPU')
-for gpu in gpus:
+for gpu in tf.config.experimental.list_physical_devices("GPU"):
     tf.config.experimental.set_memory_growth(gpu, True)
 ```
 
-#### 4. 데이터 로딩 오류
+### 포트 충돌
+다른 프로세스가 8000 또는 5173을 사용 중이면 다음과 같이 포트를 변경한다.
 ```bash
-# 데이터셋 구조 확인
-python setup_dataset.py --check
-
-# 올바른 구조 생성
-python setup_dataset.py --create-samples --samples 20
+# 백엔드
+uvicorn app.main:app --port 8001
+# 프론트 (백엔드 포트에 맞춰 프록시 타깃 설정)
+VITE_API_TARGET=http://localhost:8001 npm run dev
 ```
 
-#### 5. Import 오류
+### 메트릭 호환성 오류 (`Unknown metric function: precision`)
+추론 경로는 `load_model(compile=False)`로 우회된다. 훈련 시에는 `main.py`가 `accuracy`만 사용하도록 구성되어 있다.
+
+### `libnvinfer.so.7` 등 TensorRT 경고
+추론에는 무관한 경고. GPU 연산 자체는 cuDNN 경로로 정상 동작한다.
+
+### 파이썬 캐시 문제로 import 오류
 ```bash
-# Python 캐시 지우기
-rm -rf __pycache__/
-rm -rf *.pyc
-
-# requirements 재설치
-pip install -r requirements.txt
+find backend -name __pycache__ -type d -exec rm -rf {} +
 ```
 
-### 성능 최적화 팁
-
-1. **배치 크기 조정**: GPU 메모리에 따라 16-64 사이로 설정
-2. **이미지 크기**: 메모리 제약시 224x224 또는 128x128 사용
-3. **Mixed Precision**: RTX 시리즈 GPU에서 속도 향상
-```python
-policy = tf.keras.mixed_precision.Policy('mixed_float16')
-tf.keras.mixed_precision.set_global_policy(policy)
-```
-
-## 📱 모바일 배포
-
-### TensorFlow Lite 변환
-```python
-import tensorflow as tf
-
-# 모델 로드
-model = tf.keras.models.load_model('best_model.h5')
-
-# TFLite 변환
-converter = tf.lite.TFLiteConverter.from_keras_model(model)
-converter.optimizations = [tf.lite.Optimize.DEFAULT]
-tflite_model = converter.convert()
-
-# 저장
-with open('crack_detection.tflite', 'wb') as f:
-    f.write(tflite_model)
-```
-
-## 🌐 웹 배포
-
-### Flask API 서버
-```python
-from flask import Flask, request, jsonify
-import numpy as np
-from PIL import Image
-
-app = Flask(__name__)
-
-@app.route('/predict', methods=['POST'])
-def predict():
-    file = request.files['image']
-    image = Image.open(file.stream)
-    
-    # 예측 수행
-    predictor = CrackPredictor(model)
-    result = predictor.predict_single_image(image)
-    
-    return jsonify(result)
-
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
-```
-
-## 🔒 보안 고려사항
-
-### 입력 검증
-```python
-def validate_image(image_path):
-    """이미지 파일 검증"""
-    allowed_extensions = ['.jpg', '.jpeg', '.png']
-    max_file_size = 10 * 1024 * 1024  # 10MB
-    
-    # 확장자 검사
-    if not any(image_path.lower().endswith(ext) for ext in allowed_extensions):
-        raise ValueError("지원하지 않는 파일 형식")
-    
-    # 파일 크기 검사
-    if os.path.getsize(image_path) > max_file_size:
-        raise ValueError("파일 크기가 너무 큽니다")
-```
 ---
+
+## 문서
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 시스템 구성, 기술 스택, 요청 흐름, 배포 토폴로지, 설계 결정
+- [`docs/UML.md`](docs/UML.md) — 클래스/컴포넌트/시퀀스/상태/배포 다이어그램 (Mermaid)
+
+---
+
+## 라이선스
+
+MIT — [LICENSE](LICENSE) 참고.
